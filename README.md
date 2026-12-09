@@ -138,8 +138,7 @@ the model are replaced by test doubles).
 | gnomAD | ✅ | ❌ not reachable from the build machine |
 | Agent loop + citation check | ✅ (scripted model) | ❌ needs an API key; not yet run against the real API |
 | Streamlit app | — | ❌ not yet launched |
-| Website: Papers, Genetic variant | ✅ | ✅ in headless Chrome against live PubMed and ClinVar |
-| Website: Drug label | ✅ | ❌ rendering checked with a stand-in response only |
+| Website: Papers, Genetic variant, Drug label | ✅ | ✅ on the published site against live PubMed, ClinVar and openFDA |
 | Website: Cited AI answer | ✅ (scripted model) | ❌ checked with a stand-in for the Anthropic API only |
 | Single-cell module | — | ✅ on GEO GSE96583 (see below) |
 

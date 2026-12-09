@@ -1,0 +1,9 @@
+__pycache__/
+.pytest_cache/
+.venv/
+*.egg-info/
+.env
+.streamlit/secrets.toml
+*.h5ad
+singlecell_results/
+.DS_Store

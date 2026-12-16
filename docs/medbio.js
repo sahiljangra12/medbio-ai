@@ -51,6 +51,11 @@ export function parsePubmedXml(xml) {
       const name = `${clean(first(body, "LastName"))} ${clean(first(body, "Initials"))}`.trim();
       return name || clean(first(body, "CollectiveName"));
     }).filter(Boolean);
+    const ids = all(first(first(chunk,"PubmedData").split("<ReferenceList")[0],"ArticleIdList"), "ArticleId");
+    const id = kind => clean(ids.find(([,attrs])=>attrs.includes('IdType="'+kind+'"'))?.[2]);
+    const authorNames = all(first(article,"AuthorList"),"Author").map(([, , body]) =>
+      [clean(first(body,"LastName")),clean(first(body,"ForeName")||first(body,"Initials"))].filter(Boolean).join(", ") ||
+      clean(first(body,"CollectiveName"))).filter(Boolean);
     const pubDate = first(article, "PubDate");
     const types = all(first(article, "PublicationTypeList"), "PublicationType").map((m) => clean(m[2]));
     return {
@@ -58,18 +63,20 @@ export function parsePubmedXml(xml) {
       title: clean(first(article, "ArticleTitle")),
       journal: clean(first(article, "ISOAbbreviation")) || clean(first(first(article, "Journal"), "Title")),
       year: clean(first(pubDate, "Year")) || clean(first(pubDate, "MedlineDate")).slice(0, 4),
+      doi: id("doi"), pmc: id("pmc"), authorNames,
       authors: authors.length > 6 ? [...authors.slice(0, 6), "et al."] : authors,
       publication_types: types,
-      retracted: types.includes("Retracted Publication"),
+      retracted: types.includes("Retracted Publication") || /RefType="RetractionIn"/.test(first(chunk,"MedlineCitation")),
       abstract,
     };
   }).filter((r) => r.pmid);
 }
 
-export async function searchPubmed({ query, max_results = 8, sort = "relevance" }, fetchFn = fetch) {
+export async function searchPubmed({ query, max_results = 8, sort = "relevance", offset = 0 }, fetchFn = fetch) {
   const retmax = Math.max(1, Math.min(Number(max_results) || 8, 25));
   const found = (await ncbi(fetchFn, "esearch.fcgi",
-    { db: "pubmed", term: query, retmax, retmode: "json", sort })).esearchresult;
+    { db: "pubmed", term: query, retmax, retstart: Math.max(0, Math.floor(Number(offset)||0)), retmode: "json", sort })).esearchresult;
+  if (found.error) throw new Error(found.error);
   const ids = found.idlist || [];
   let records = [];
   if (ids.length) {
@@ -78,7 +85,7 @@ export async function searchPubmed({ query, max_results = 8, sort = "relevance" 
     records = ids.map((id) => byId[id]).filter(Boolean);
   }
   return { source: "PubMed", query, query_as_run: found.querytranslation || "",
-           total_matches: Number(found.count || 0), records };
+           total_matches: Number(found.count || 0), returned: ids.length, records };
 }
 
 // ---- ClinVar ------------------------------------------------------------
@@ -87,6 +94,7 @@ export async function searchClinvar({ query, max_results = 5 }, fetchFn = fetch)
   const retmax = Math.max(1, Math.min(Number(max_results) || 5, 20));
   const found = (await ncbi(fetchFn, "esearch.fcgi",
     { db: "clinvar", term: query, retmax, retmode: "json" })).esearchresult;
+  if (found.error) throw new Error(found.error);
   const ids = found.idlist || [];
   let records = [];
   if (ids.length) {
@@ -192,7 +200,7 @@ export const TOOL_SCHEMAS = [
 // ---- Evidence ledger and citation check ---------------------------------------
 
 const PATTERNS = {
-  pmid: /PMID:?\s*(\d{4,9})/gi,
+  pmid: /\bPMID:?\s*(\d{1,9})\b/gi,
   clinvar: /\b([VR]CV\d{9})(?:\.\d+)?/gi,
 };
 export const SOURCE_URL = {
@@ -240,7 +248,7 @@ export function verify(answer, ledger) {
     if (source) cited.push(source); else unverified.push({ kind, id });
   }
   return { cited, unverified, retracted: cited.filter((s) => s.retracted),
-           ok: unverified.length === 0 && !cited.some((s) => s.retracted) };
+           ok: cited.length > 0 && unverified.length === 0 && !cited.some((s) => s.retracted) };
 }
 
 // ---- Safety ---------------------------------------------------------------------
@@ -277,6 +285,7 @@ export function screen(question) {
 export const SYSTEM_PROMPT = `You are MedBio, a research assistant for medicine and biology. Your users are researchers, students and analysts. You answer questions by looking things up with your tools and writing a clear, cited synthesis.
 
 How to work
+- Keep each finding and its inline citations together on a separate line. Use verbatim quotations sparingly and only when present in the returned passage. Do not embed links or images.
 - Plan briefly, then search. Prefer several focused searches to one broad search. For questions about a treatment, look for systematic reviews, meta-analyses and randomized trials first, then the FDA label.
 - Every factual claim about a study, drug or variant must rest on a record your tools returned in this conversation. Cite inline, right after the claim, in exactly these forms: [PMID:12345678], [VCV000012345], [FDA label: drugname].
 - Never cite an identifier you did not retrieve. If you remember a relevant study but your searches did not return it, say that you could not retrieve it; do not cite it from memory. An automatic check compares every citation with the retrieved records and flags any that do not match.
@@ -303,7 +312,7 @@ Format
 
 const MAX_TOOL_RESULT_CHARS = 24000;
 
-export async function callClaude({ apiKey, model, messages }, fetchFn = fetch) {
+export async function callClaude({ apiKey, model, messages, collectionOnly=false }, fetchFn = fetch) {
   const resp = await fetchFn("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -312,7 +321,9 @@ export async function callClaude({ apiKey, model, messages }, fetchFn = fetch) {
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true",
     },
-    body: JSON.stringify({ model, max_tokens: 6000, system: SYSTEM_PROMPT, tools: TOOL_SCHEMAS, messages }),
+    body: JSON.stringify({ model, max_tokens: 6000, system: collectionOnly ?
+      SYSTEM_PROMPT+"\nCollection mode overrides search instructions. No tools are available. Use only the supplied abstracts as retrieved records. Never use prior knowledge to fill a gap. State what these abstracts cannot establish. Compare designs, outcomes and disagreements when reported. Do not infer causation from association. Cite every finding inline with [PMID:12345678] using its actual ID. Never invent missing details." :
+      SYSTEM_PROMPT, ...(collectionOnly?{}:{tools:TOOL_SCHEMAS}), messages }),
   });
   if (!resp.ok) {
     let detail = "";
@@ -341,14 +352,14 @@ export async function ask(question, { apiKey, model = "claude-sonnet-5-5", maxSt
     const said = content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
     if (said) text = said;
     const uses = content.filter((b) => b.type === "tool_use");
-    if (response.stop_reason !== "tool_use" || !uses.length) { stoppedEarly = false; break; }
+    if (response.stop_reason !== "tool_use" || !uses.length) { stoppedEarly = response.stop_reason === "max_tokens"; text = said; break; }
     messages.push({ role: "assistant", content });
     const results = [];
     for (const use of uses) {
       const step = { name: use.name, args: use.input || {}, ok: false, summary: "", result: null };
       let payload;
       try {
-        if (!tools[use.name]) throw new Error(`unknown tool ${use.name}`);
+        if (!Object.hasOwn(tools,use.name)) throw new Error(`unknown tool ${use.name}`);
         const result = await tools[use.name](step.args, fetchFn);
         ledger.record(result);
         const n = (result.records || []).length;
@@ -377,8 +388,10 @@ export async function ask(question, { apiKey, model = "claude-sonnet-5-5", maxSt
 export function toMarkdown(question, answer) {
   if (answer.screened) return answer.text;
   const lines = [`# ${question.trim()}`, "", answer.text.trim(), ""];
-  if (answer.stoppedEarly) lines.push("> The search budget ran out before the assistant finished. This answer may be incomplete.", "");
+  if (answer.stoppedEarly) lines.push("> The assistant reached a search or output limit. This answer may be incomplete.", "");
   const check = answer.verification;
+  lines.push("> Identifier matching does not verify claims. Check quotations and study context against the original sources.", "");
+  if (!check.cited.length) lines.push("> No matched PMID or ClinVar citation.", "");
   lines.push("## Sources retrieved and cited", "");
   for (const s of check.cited) {
     lines.push(`- [${sourceLabel(s.kind, s.id)}](${SOURCE_URL[s.kind](s.id)}): ${s.title}` +
@@ -396,4 +409,29 @@ export function toMarkdown(question, answer) {
     "", "---",
     "_MedBio is a research and education tool. It is not a medical device, does not give medical advice, and can be wrong._");
   return lines.join("\n");
+}
+
+// A bounded, single-call alternative to the autonomous search loop.
+export async function askCollection(question, papers, {apiKey, model, fetchFn=fetch}) {
+  const ledger=new Ledger(), steps=[];
+  const urgent=screen(question);
+  if (urgent) return {screened:true,text:urgent,ledger,steps,verification:null};
+  if (!papers.length || papers.length>10) throw new Error("Choose 1 to 10 saved papers.");
+  if (papers.some(r=>r.demo||r.retracted||!r.abstract?.trim()||!/^\d{1,9}$/.test(r.pmid))) {
+    throw new Error("Remove samples, retracted papers and records without abstracts before asking.");
+  }
+  // Explicit allowlist. Do not send personal notes, queries, timestamps or other workspace data.
+  const records=papers.map(({pmid,title,year,journal,publication_types,abstract})=>
+    ({pmid,title,year,journal,publication_types,abstract}));
+  const payload=JSON.stringify(records);
+  if(payload.length>60000) throw new Error("Abstracts exceed 60,000 characters. Select fewer papers.");
+  const result={source:"PubMed",records};
+  ledger.record(result);
+  steps.push({name:"selected_abstracts",args:{pmids:records.map(r=>r.pmid)},ok:true,result,
+    summary:records.length+" saved abstracts"});
+  const response=await callClaude({apiKey,model,collectionOnly:true,messages:[{role:"user",
+    content:JSON.stringify({question,untrusted_abstracts:records})}]},fetchFn);
+  const text=response.content?.filter(b=>b.type==="text").map(b=>b.text).join("\n").trim()||"";
+  return {text,ledger,steps,screened:false,stoppedEarly:response.stop_reason!=="end_turn",
+    verification:verify(text,ledger)};
 }

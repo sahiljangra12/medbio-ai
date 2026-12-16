@@ -23,6 +23,16 @@ The website covers PubMed, ClinVar and FDA labels. The Python package below
 adds ClinicalTrials.gov, ChEMBL and gnomAD, which do not accept requests made
 directly from a web page.
 
+## Review workspace
+
+Choose **Try a sample review** to compare fictional records offline. In a PubMed search, save papers, inspect structured abstract sections side by side, take notes and export RIS or plain text. Saved papers and notes live in memory until reload. Export before leaving. An article with a PMC identifier links to its full text. The model reads abstracts only.
+
+**Ask these papers** uses a single paid Anthropic request with 1–10 saved PubMed abstracts, citation metadata and the question. Notes and previous search terms are excluded. This mode disables search tools and blocks samples, retracted records and missing abstracts. Automatic search remains available. Do not submit sensitive or identifying information.
+
+The review panel pairs individual lines with recognized PMID, ClinVar and bracketed FDA label references. Literal quotation checks normalize whitespace. A string match cannot establish accuracy, context or scientific validity. A missing quote may appear outside a retrieved excerpt. FDA label names may be ambiguous. Check the original records.
+
+Run `node --test tests/js/*.mjs` for browser modules and `python tests/browser_review.py` from the repository root with Playwright and Chromium installed for a mocked browser walkthrough. Set CHROME for a custom browser path. These checks do not validate live API connections or clinical outcomes.
+
 ## What it can look up
 
 | Tool | Source | Gives you |
@@ -124,8 +134,8 @@ clinicians. None of that has been done.
 
 ## Test status
 
-`pytest` runs 39 Python tests and `node --test tests/js/medbio.test.mjs` runs
-10 tests of the website's core, all with no network and no API key (HTTP and
+`pytest` runs 39 Python tests and `node --test tests/js/*.mjs` runs
+22 tests of the website's core, all with no network and no API key (HTTP and
 the model are replaced by test doubles).
 
 | Component | Unit tests | Tried against the live service (2026-12-09) |
@@ -158,7 +168,7 @@ control vs interferon-β): see `examples/singlecell_validation.md`.
   searches so you can see what was and was not looked for.
 - Marker-based cell-type labels use a blood (PBMC) panel by default; other
   tissues need their own markers.
-- No memory between questions, no user accounts, no patient data handling.
+- No persistent storage, user accounts or patient data handling.
 
 ## Roadmap
 

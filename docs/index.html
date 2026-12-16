@@ -4,25 +4,27 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MedBio: ask the medical literature</title>
-  <meta name="description" content="Search PubMed, ClinVar and FDA drug labels, or get an AI-written answer in which every citation is checked against the records actually retrieved. For research and education.">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&display=swap" rel="stylesheet">
+  <meta name="description" content="Search PubMed, ClinVar and FDA drug labels, compare papers and inspect citations in AI answers. For research and education.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="site-header">
-    <a class="wordmark" href="./">MedBio</a>
+    <a class="wordmark" href="./"><svg viewBox="0 0 36 36" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M4 6C5 32 31 4 32 30M4 30C5 4 31 32 32 6"/><path d="M8 10h20M8 26h20" stroke-width="1.4"/></svg>MedBio</a>
     <nav aria-label="Site">
+        <button class="open-shelf">Collection (0)</button>
       <a href="#about">How it works</a>
-      <a href="https://github.com/sahiljangra12/medbio-ai">Code on GitHub</a>
+      <a href="https://github.com/sahiljangra12/medbio-ai">GitHub ↗︎</a>
     </nav>
   </header>
 
   <main>
     <section class="intro">
-      <h1>Ask the medical literature. Every citation gets checked.</h1>
-      <p class="lede">MedBio looks things up in PubMed, ClinVar and FDA drug labels while you watch. When it writes an answer, it flags any reference it could not match to a record it actually retrieved.</p>
+      <div class="intro-copy">
+        <span class="kicker">SAHIL LAB &nbsp; / &nbsp; LITERATURE REVIEW</span>
+        <h1>Follow the <em>evidence.</em></h1>
+        <p class="lede">Find papers, compare study results and trace AI citations back to the sources behind them.</p>
+      </div>
+      <svg id="ribbon" aria-hidden="true" viewBox="0 0 550 220"></svg>
     </section>
 
     <div class="workspace">
@@ -65,17 +67,24 @@
           </div>
 
           <div class="options" id="options-ai" hidden>
+            <label class="scope">Sources
+              <select id="scope"><option value="auto">Search databases</option><option value="saved">Saved abstracts only</option></select>
+            </label>
             <label class="grow">Your Anthropic API key
               <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
             </label>
             <label>Model
               <input type="text" id="model" value="claude-sonnet-5-5" spellcheck="false">
             </label>
-            <p class="hint">The answer is written by Claude through your own Anthropic account, which bills you for it. The key stays in this browser tab, is sent only to api.anthropic.com, and is forgotten when you close the tab. Create one at console.anthropic.com.</p>
+            <button type="button" id="forget">Clear key</button>
+            <p class="hint">Claude receives your question and retrieved evidence through your paid Anthropic account. Saved mode sends 1–10 saved abstracts with citation metadata and excludes notes. The key stays in this browser tab, is sent only to api.anthropic.com, and is forgotten when you close the tab. Create one at console.anthropic.com.</p>
           </div>
 
+          <p class="privacy">For research only. Leave out patient details and identifying information.</p>
           <div class="actions">
             <button type="submit" id="go">Search PubMed</button>
+            <button type="button" id="stop" hidden>Stop</button>
+            <button type="button" id="demo">Try a sample review</button>
             <p id="status" role="status" aria-live="polite"></p>
           </div>
         </form>
@@ -86,8 +95,15 @@
       </section>
 
       <aside class="ledger" aria-labelledby="ledger-title">
-        <h2 id="ledger-title">Records retrieved</h2>
-        <p class="ledger-empty" id="ledger-empty">Each paper, variant or label MedBio fetches is listed here. A citation counts as checked only if it matches one of these.</p>
+        <section class="shelf">
+          <div class="eyebrow">WORKSPACE</div>
+          <h2>My collection</h2>
+          <p id="shelf-info" aria-live="polite">Save papers across searches to compare abstracts, take notes and export citations.</p>
+          <button class="open-shelf">Collection (0)</button>
+          <p class="hint">Kept in this tab until reload.</p>
+        </section>
+        <h2 id="ledger-title">Retrieved sources</h2>
+        <p class="ledger-empty" id="ledger-empty">Records will appear here as you search.</p>
         <ol id="ledger-list"></ol>
       </aside>
     </div>
@@ -117,8 +133,13 @@
     <p>Built by Sahil Lab.</p>
   </footer>
 
-  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
+
+  <dialog id="collection" aria-labelledby="collection-heading">
+    <div class="dialog-head"><h2 id="collection-heading">My collection</h2><button id="close-shelf">Close</button></div>
+    <p id="shelf-message"></p>
+    <div class="actions" id="exports"><button id="ask-saved">Ask these papers</button><button id="ris">Export RIS</button><button id="notes">Download review notes</button></div>
+    <div id="compare"></div>
+  </dialog>
   <script type="module" src="app.js"></script>
 </body>
 </html>

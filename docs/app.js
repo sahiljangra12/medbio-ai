@@ -1,5 +1,6 @@
+import { inspect, sections, ris, reviewNotes } from "./review.js";
 import {
-  searchPubmed, searchClinvar, getDrugLabel, ask, toMarkdown, screen, Ledger,
+  searchPubmed, searchClinvar, getDrugLabel, ask, askCollection, toMarkdown, screen, Ledger,
   SOURCE_URL, sourceLabel,
 } from "./medbio.js";
 
@@ -22,6 +23,111 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 const link = (href, text, cls) => el("a", { href, target: "_blank", rel: "noopener noreferrer", class: cls, text });
+
+const shelf = new Map();
+const selected = () => [...shelf.values()];
+const button = (text,fn) => {
+  const b=el("button",{type:"button",text});
+  b.addEventListener("click",fn);
+  return b;
+};
+function downloadFile(name,text) {
+  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
+  el("a",{href:url,download:name}).click();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+}
+function updateShelf() {
+  document.querySelectorAll(".open-shelf").forEach(b=>{
+    b.textContent=shelf.size ? "Compare saved ("+shelf.size+")" : "Collection (0)";
+  });
+  $("shelf-info").textContent=shelf.size ?
+    selected().slice(-3).map(r=>r.title).join(" · ") :
+    "Save papers across searches to compare abstracts, take notes and export citations.";
+  document.querySelectorAll("[data-save]").forEach(b=>{
+    const on=shelf.has(b.dataset.save);
+    b.textContent=on?"Saved ✓":"Save paper";
+    b.setAttribute("aria-pressed",on);
+  });
+}
+function saveButton(rec) {
+  const b=button("Save paper",()=>{
+    if (shelf.has(rec.pmid)) shelf.delete(rec.pmid);
+    else shelf.set(rec.pmid,rec);
+    updateShelf();
+  });
+  b.dataset.save=rec.pmid;
+  return b;
+}
+function compare() {
+  const demo=selected().some(r=>r.demo);
+  $("shelf-message").textContent=!shelf.size ? "Save a paper from search results to begin." :
+    "Compare excerpts from structured abstracts. Expand a paper for the full abstract. Notes last until reload."+
+    (demo?" Remove illustrative records before exporting.":"");
+  $("exports").hidden=demo || !shelf.size;
+  $("compare").replaceChildren(...selected().map(rec=>{
+    const notes=el("textarea",{"aria-label":"Notes for "+rec.title,placeholder:"Limitations, follow-up questions…",rows:3});
+    notes.value=rec.notes||"";
+    notes.oninput=()=>{rec.notes=notes.value};
+    const parts=sections(rec);
+    const panel=el("article",{class:"record"},
+      el("h3",{text:rec.title}),el("p",{class:"byline",text:[rec.journal,rec.year,...rec.publication_types].join(" · ")}),
+      rec.retracted?el("p",{class:"warn",text:"Retracted"}):null,
+      rec.demo?"Illustration only":link(SOURCE_URL.pmid(rec.pmid),"PMID "+rec.pmid),
+      ...Object.entries(parts).filter(([,v])=>v).map(([k,v])=>el("section",{},
+        el("h4",{text:{methods:"Design",findings:"Results",conclusion:"Conclusion"}[k]}),el("p",{text:v}))),
+      el("details",{open:!Object.values(parts).some(Boolean)},el("summary",{text:"Full abstract"}),
+        el("p",{text:rec.abstract||"Abstract unavailable"})),
+      el("label",{},"Review notes",notes),
+      button("Remove",()=>{shelf.delete(rec.pmid);updateShelf();compare()}));
+    return panel;
+  }));
+}
+document.querySelectorAll(".open-shelf").forEach(b=>b.onclick=()=>{compare();$("collection").showModal()});
+$("ask-saved").onclick=()=>{
+  $("collection").close();
+  form.elements.mode.value="ai";
+  applyMode();
+  $("scope").value="saved";
+  question.value="";
+  question.placeholder="Where do these studies agree and where do they differ?";
+  question.focus();
+};
+$("close-shelf").onclick=()=>$("collection").close();
+$("ris").onclick=()=>downloadFile("MedBio.ris",ris(selected()));
+$("notes").onclick=()=>downloadFile("MedBio-review.txt",reviewNotes(selected()));
+$("forget").onclick=()=>{$("api-key").value="";setStatus("Key cleared.")};
+
+function auditView(answer) {
+  const records=answer.steps.flatMap(s=>s.result?.records||[]);
+  const rows=inspect(answer.text,records);
+  const box=el("section",{class:"audit"},el("h3",{text:"Inspect the citations"}),
+    el("p",{text:"Open a row to compare the answer with retrieved text. A matching ID or exact quote cannot establish that a claim is correct."}));
+  for (const row of rows) {
+    const r=row.r;
+    const sourceLink=r?.pmid ? SOURCE_URL.pmid(r.pmid) : r?.clinvar_accession ?
+      SOURCE_URL.clinvar(r.clinvar_accession) : r?.dailymed_url;
+    const risk=!r||r.retracted||/not found|Multiple|No source/.test(row.status);
+    box.append(el("details",{},el("summary",{class:risk?"bad":"",text:[row.key,row.status].filter(Boolean).join(" · ")}),
+      el("blockquote",{text:row.line}),sourceLink?link(sourceLink,r.title||row.key):null,
+      row.source?el("p",{class:"review-source",text:row.source}):null,
+      r?.pmid?saveButton({...r,query:answer.steps.find(s=>s.result?.records?.includes(r))?.args.query||"AI search",date:new Date().toISOString()}):null));
+  }
+  return box;
+}
+
+// Draw the decorative helix locally. No third-party scripts or fonts on the key-entry page.
+for(let j=0;j<17;j++) {
+  const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+  let d="";
+  for(let x=0;x<=550;x+=2) {
+    const y=110+(82-j*2)*Math.sin(x/67+j*.17)*Math.sin(Math.PI*x/550)**.55;
+    d+=(x?"L":"M")+x+","+y.toFixed(2);
+  }
+  path.setAttribute("d",d);path.setAttribute("fill","none");
+  path.setAttribute("stroke",j<9?"#127563":"#379095");
+  path.setAttribute("stroke-opacity",".65");
+  $("ribbon").append(path);
+}
 
 const MODES = {
   papers: { label: "Topic or PubMed query", button: "Search PubMed", busy: "Searching PubMed…",
@@ -52,15 +158,17 @@ function applyMode() {
 }
 form.addEventListener("change", (event) => { if (event.target.name === "mode") applyMode(); });
 
+$("examples").append("Try");
 for (const example of EXAMPLES) {
-  const button = el("button", { type: "button", text: `${MODES[example.mode].button}: ${example.text}` });
+  const button = el("button", { type: "button", text: ({papers:"Randomized trials",variant:"ClinVar example",label:"FDA label example",ai:"AI question"})[example.mode] });
   button.addEventListener("click", () => {
     form.elements.mode.value = example.mode;
     applyMode();
+    $("scope").value="auto";
     question.value = example.text;
     $("study-type").value = example.study || "";
     if (example.mode === "ai" && !$("api-key").value) { $("api-key").focus(); return; }
-    form.requestSubmit();
+    question.focus();
   });
   $("examples").append(button);
 }
@@ -109,29 +217,69 @@ const SHORT_TYPES = {
 };
 
 function paperCard(rec) {
-  const tags = rec.publication_types.map((t) => SHORT_TYPES[t]).filter(Boolean);
-  return el("article", { class: "record" },
-    el("h3", {}, link(SOURCE_URL.pmid(rec.pmid), rec.title || "(no title)")),
-    el("p", { class: "byline", text: [rec.authors.join(", "), `${rec.journal} ${rec.year}`.trim(), `PMID ${rec.pmid}`].filter(Boolean).join(". ") }),
-    el("ul", { class: "tags" },
-      rec.retracted ? el("li", { class: "flag", text: "Retracted" }) : null,
-      [...new Set(tags)].map((t) => el("li", { text: t }))),
-    rec.abstract
-      ? el("details", {}, el("summary", { text: "Abstract" }), el("p", { text: rec.abstract }))
-      : el("p", { class: "byline", text: "No abstract in PubMed." }));
+  const tags = rec.publication_types.map(t=>SHORT_TYPES[t]||t);
+  return el("article",{class:"record"},
+    el("h3",{},rec.demo?rec.title:link(SOURCE_URL.pmid(rec.pmid),rec.title||"(no title)")),
+    el("p",{class:"byline",text:rec.demo?"Fictional example · No clinical findings":
+      [rec.authors.join(", "),rec.journal,rec.year,"PMID "+rec.pmid].filter(Boolean).join(" · ")}),
+    el("ul",{class:"tags"},
+      rec.retracted?el("li",{class:"flag",text:"Retracted"}):null,
+      [...new Set(tags)].map(t=>el("li",{text:t}))),
+    rec.abstract ? el("details",{},el("summary",{text:"Abstract"}),el("p",{text:rec.abstract})):
+      el("p",{class:"byline",text:"No abstract in PubMed."}),
+    el("div",{class:"actions"},saveButton(rec),
+      /^PMC\d+$/.test(rec.pmc)?link("https://pmc.ncbi.nlm.nih.gov/articles/"+rec.pmc+"/","Full text ↗︎"):null,
+      /^10\.\d+\//.test(rec.doi)?link("https://doi.org/"+rec.doi,"DOI ↗︎"):null));
 }
 
-function renderPapers(out, query) {
-  const pubmedUrl = "https://pubmed.ncbi.nlm.nih.gov/?" + new URLSearchParams({ term: out.query });
-  const trialsUrl = "https://clinicaltrials.gov/search?" + new URLSearchParams({ term: query });
-  show(
-    el("h2", { text: out.total_matches ? `${out.records.length} of ${out.total_matches.toLocaleString()} papers` : "No papers found" }),
-    el("p", { class: "result-meta" },
-      link(pubmedUrl, "Open this search on PubMed"), link(trialsUrl, "Look for registered trials on ClinicalTrials.gov")),
-    out.records.length ? out.records.map(paperCard)
-      : el("p", { class: "empty", text: "PubMed found nothing for this query. Try fewer or more general words, or remove the study-type filter." }));
+function renderPapers(out, query, sort, ledger, fetchFn) {
+  const pubmedUrl = "https://pubmed.ncbi.nlm.nih.gov/?" + new URLSearchParams({term:out.query});
+  const trialsUrl = "https://clinicaltrials.gov/search?" + new URLSearchParams({term:query});
+  const title=el("h2"), list=el("div"), feedback=el("p",{role:"status"});
+  const seenIds=new Set();
+  let offset=0;
+  const more=button("Load more papers",async()=>{
+    more.disabled=true;feedback.textContent="Searching PubMed…";
+    try {
+      const next=await searchPubmed({query:out.query,sort,offset,max_results:12},fetchFn);
+      feedback.textContent="";
+      append(next);
+      if(!list.isConnected)return;
+      ledger.record(next);
+      showLedger(ledger);
+    } catch(err) { feedback.textContent=err.message; }
+    finally { more.disabled=false; }
+  });
+  function append(page) {
+    offset+=page.returned;
+    for(const rec of page.records) {
+      if(seenIds.has(rec.pmid)) continue;
+      seenIds.add(rec.pmid);
+      list.append(paperCard({...rec,query:out.query,date:new Date().toISOString()}));
+    }
+    title.textContent=out.total_matches ? seenIds.size+" of "+out.total_matches.toLocaleString()+" papers":"No papers found";
+    more.hidden=!page.returned || offset>=Math.min(9999,out.total_matches);
+    if(page.returned>page.records.length)feedback.textContent="Some records could not be loaded. Check the PubMed search for the full list.";
+    updateShelf();
+  }
+  show(title,el("p",{class:"result-meta"},link(pubmedUrl,"Open search on PubMed"),link(trialsUrl,"Find registered trials")),
+    el("details",{class:"notice"},el("summary",{text:"Search details"}),el("p",{text:out.query}),
+       el("p",{text:"PubMed translation — "+(out.query_as_run||"Unavailable")})),
+    out.total_matches?null:el("p",{text:"Try fewer words or remove a filter."}),list,feedback,more);
+  append(out);
 }
 
+$("demo").onclick=()=>{
+  resetLedger();
+  const samples=[
+    ["Reviewing sleep diaries in student surveys","Observational Study","An anonymous survey asked students to record sleep duration.","The authors reported how many diary entries were complete."],
+    ["Measuring sleep with wearable devices","Review","Reviewers compared reporting methods in published studies.","The review described differences in how studies recorded missing nights."]
+  ].map(([title,type,m,f],i)=>({title,publication_types:[type],pmid:"demo"+i,demo:true,
+    journal:"Illustrative record",year:"Sample",abstract:"METHODS: "+m+"\nRESULTS: "+f}));
+  show(el("h2",{text:"Sample review"}),el("p",{class:"notice",text:"These two fictional records are for practice. Save both and open your collection to compare them."}),
+    samples.map(paperCard),button("Open collection",()=>{compare();$("collection").showModal()}));
+  updateShelf();setStatus("");results.scrollIntoView({block:"start"});
+};
 function renderVariants(out) {
   show(
     el("h2", { text: out.records.length ? `${out.records.length} of ${out.total_matches.toLocaleString()} ClinVar records` : "No ClinVar records found" }),
@@ -165,7 +313,7 @@ function renderLabel(out) {
     el("h2", { text: `${name} label` }),
     el("p", { class: "result-meta", text: `${rec.brand_name.slice(0, 3).join(", ")}${rec.manufacturer[0] ? `, ${rec.manufacturer[0]}` : ""}. Effective ${formatDate(rec.effective_date)}. ` },
       rec.dailymed_url ? link(rec.dailymed_url, "Read the full label on DailyMed") : null),
-    el("p", { class: "note", text: "This is the manufacturer's FDA-approved text, quoted in part. It is not advice for any one person; a pharmacist or prescriber can say how it applies." }),
+    el("p", { class: "note", text: "This excerpt comes from one openFDA label. Check the full label and manufacturer. It is not advice for any one person; a pharmacist or prescriber can say how it applies." }),
     el("article", { class: "record" },
       Object.entries(rec.sections).map(([key, text]) =>
         el("section", { class: `label-section${key === "boxed_warning" ? " boxed" : ""}` },
@@ -176,7 +324,7 @@ function renderLabel(out) {
 // Turn PMID / ClinVar mentions in rendered prose into checked or flagged chips.
 function markCitations(root, verification) {
   const good = new Set(verification.cited.map((s) => `${s.kind}:${s.id}`));
-  const pattern = /PMID:?\s*(\d{4,9})|\b([VR]CV\d{9})(?:\.\d+)?/gi;
+  const pattern = /\bPMID:?\s*(\d{1,9})\b|\b([VR]CV\d{9})(?:\.\d+)?/gi;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes = [];
   while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("a, code")) nodes.push(walker.currentNode);
@@ -187,10 +335,12 @@ function markCitations(root, verification) {
     for (const m of text.matchAll(pattern)) {
       const kind = m[1] ? "pmid" : "clinvar";
       const id = m[1] || m[2].toUpperCase();
-      const ok = good.has(`${kind}:${id}`);
+      const retracted=verification.retracted.some(r=>r.kind===kind && r.id===id);
+      const ok = !retracted && good.has(`${kind}:${id}`);
       frag.append(text.slice(last, m.index));
       const chip = link(SOURCE_URL[kind](id), sourceLabel(kind, id), ok ? "cite" : "cite unverified");
-      chip.title = ok ? "Retrieved in this run" : "Not returned by any lookup in this run";
+      if(retracted)chip.textContent+=" RETRACTED";
+      chip.title = retracted ? "Retracted paper" : ok ? "Retrieved in this run" : "Not returned by any lookup in this run";
       frag.append(chip);
       last = m.index + m[0].length;
       changed = true;
@@ -210,7 +360,9 @@ function renderAnswer(q, answer) {
   }
   const check = answer.verification;
   const prose = el("div", { class: "prose" });
-  prose.innerHTML = window.DOMPurify.sanitize(window.marked.parse(answer.text || "_The model returned no text._"));
+  for (const line of (answer.text || "The model returned no text.").split(/\n+/)) {
+    prose.append(el(/^#+ /.test(line)?"h3":"p",{text:line.replace(/^#+ /,"").replace(/\*\*/g,"")}));
+  }
   markCitations(prose, check);
 
   let verdict;
@@ -220,14 +372,14 @@ function renderAnswer(q, answer) {
     if (check.retracted.length) parts.push(`${check.retracted.length} cited paper${check.retracted.length === 1 ? " is" : "s are"} retracted`);
     verdict = el("p", { class: "verdict bad", text: `${parts.join(", and ")}. Treat the claims that rely on them as unsupported.` });
   } else if (check.cited.length) {
-    verdict = el("p", { class: "verdict", text: `All ${check.cited.length} cited records were retrieved in this run. Read them before relying on a claim.` });
+    verdict = el("p", { class: "verdict", text: `${check.cited.length} PMID or ClinVar identifiers matched. Check the passages below before relying on a claim.` });
   } else {
-    verdict = el("p", { class: "verdict bad", text: "This answer cites no retrieved records, so nothing in it has been checked." });
+    verdict = el("p", { class: "verdict bad", text: "No matched PMID or ClinVar citation. Review any FDA labels separately." });
   }
 
   const download = el("button", { type: "button", text: "Download report" });
   download.addEventListener("click", () => {
-    const blob = new Blob([toMarkdown(q, answer)], { type: "text/markdown" });
+    const blob = new Blob([toMarkdown(q, answer)+"\n\n## Citation review\n"+inspect(answer.text,answer.steps.flatMap(s=>s.result?.records||[])).map(r=>"- "+(r.key||"Paragraph")+" — "+r.status).join("\n")], { type: "text/markdown" });
     const a = el("a", { href: URL.createObjectURL(blob), download: "medbio_report.md" });
     a.click();
     URL.revokeObjectURL(a.href);
@@ -235,8 +387,8 @@ function renderAnswer(q, answer) {
 
   show(el("div", { class: "answer" },
     verdict,
-    answer.stoppedEarly ? el("p", { class: "verdict bad", text: "The search budget ran out before the assistant finished. This answer may be incomplete." }) : null,
-    prose,
+    answer.stoppedEarly ? el("p", { class: "verdict bad", text: "The assistant reached a search or output limit. This answer may be incomplete." }) : null,
+    prose, auditView(answer),
     el("div", { class: "answer-tools" }, download),
     el("ol", { class: "steps" }, answer.steps.map((s) =>
       el("li", {}, el("code", { text: `${s.name} ${JSON.stringify(s.args)}` }), ` ${s.summary}`))),
@@ -257,6 +409,7 @@ function pubmedQuery(text) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if(go.disabled)return;
   const text = question.value.trim();
   const mode = currentMode();
   if (!text) { setStatus("Type something to look up first.", true); question.focus(); return; }
@@ -265,32 +418,39 @@ form.addEventListener("submit", async (event) => {
     $("api-key").focus();
     return;
   }
-  go.disabled = true;
+  const controller = new AbortController();
+  $("stop").onclick=()=>controller.abort();
+  $("stop").hidden=false;
+  const fetchFn=(url,opts={})=>fetch(url,{...opts,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(90000)])});
+  const inputs=[...form.querySelectorAll("input,textarea,select"),...$("examples").querySelectorAll("button"),$("demo"),go];
+  inputs.forEach(b=>b.disabled=true);
   setStatus(MODES[mode].busy);
   resetLedger();
   results.replaceChildren();
   try {
     const ledger = new Ledger();
     if (mode === "ai") {
-      const answer = await ask(text, {
-        apiKey: $("api-key").value.trim(), model: $("model").value.trim() || "claude-sonnet-5-5",
+      const settings = {
+        fetchFn, apiKey: $("api-key").value.trim(), model: $("model").value.trim() || "claude-sonnet-5-5",
         onStep: (step, running) => { setStatus(`${step.name.replace(/_/g, " ")}: ${step.summary}`); showLedger(running); },
-      });
+      };
+      const fromShelf=$("scope").value==="saved";
+      const answer=fromShelf ? await askCollection(text,selected(),settings) : await ask(text,settings);
       showLedger(answer.ledger);
-      renderAnswer(text, answer);
-      setStatus(answer.screened ? "" : `Done after ${answer.steps.length} lookup${answer.steps.length === 1 ? "" : "s"}.`);
+      renderAnswer(text, answer); updateShelf();
+      setStatus(answer.screened ? "" : fromShelf ? "Reviewed your saved abstracts only." : `Done after ${answer.steps.length} lookup${answer.steps.length === 1 ? "" : "s"}.`);
     } else {
       const urgent = screen(text);
       if (urgent) { renderAnswer(text, { screened: true, text: urgent }); setStatus(""); return; }
       let out;
       if (mode === "papers") {
-        out = await searchPubmed({ query: pubmedQuery(text), max_results: 12, sort: $("sort").value });
-        renderPapers(out, text);
+        out = await searchPubmed({ query: pubmedQuery(text), max_results: 12, sort: $("sort").value },fetchFn);
+        renderPapers(out, text, $("sort").value, ledger,fetchFn);
       } else if (mode === "variant") {
-        out = await searchClinvar({ query: text, max_results: 8 });
+        out = await searchClinvar({ query: text, max_results: 8 }, fetchFn);
         renderVariants(out);
       } else {
-        out = await getDrugLabel({ drug_name: text, sections: Object.keys(SECTION_TITLES) });
+        out = await getDrugLabel({ drug_name: text, sections: Object.keys(SECTION_TITLES) }, fetchFn);
         renderLabel(out);
       }
       ledger.record(out);
@@ -299,12 +459,14 @@ form.addEventListener("submit", async (event) => {
     }
     results.scrollIntoView({ block: "start", behavior: "smooth" });
   } catch (err) {
+    if(controller.signal.aborted){setStatus("Stopped.");return;}
     const offline = err instanceof TypeError;
     setStatus(offline
       ? "The request could not be sent. Check your connection (or an ad blocker) and try again."
       : err.message, true);
   } finally {
-    go.disabled = false;
+    inputs.forEach(b=>b.disabled=false);
+    $("stop").hidden=true;
   }
 });
 

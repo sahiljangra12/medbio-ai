@@ -16,8 +16,11 @@ retrieved** before showing you the report.
 The website (in `docs/`) runs entirely in the browser. Three tabs need no
 account or key: search papers in PubMed, look up a genetic variant in ClinVar,
 and read sections of an FDA drug label. The fourth tab writes a cited AI answer
-using the visitor's own Anthropic API key, which stays in their browser tab and
-is sent only to api.anthropic.com.
+using the visitor’s own OpenAI key (default model gpt-5.4-mini) or Anthropic key.
+Keys go directly to the selected provider and are cleared from the form on submission.
+Never embed a shared key in GitHub Pages. Browser extensions or compromised scripts
+could read entered credentials. Use a backend for organization-managed access.
+Automatic searches can use multiple billable calls. The Python package still uses Anthropic.
 
 The website covers PubMed, ClinVar and FDA labels. The Python package below
 adds ClinicalTrials.gov, ChEMBL and gnomAD, which do not accept requests made
@@ -27,7 +30,7 @@ directly from a web page.
 
 Choose **Try a sample review** to compare fictional records offline. In a PubMed search, save papers, inspect structured abstract sections side by side, take notes and export RIS or plain text. Saved papers and notes live in memory until reload. Export before leaving. An article with a PMC identifier links to its full text. The model reads abstracts only.
 
-**Ask these papers** uses a single paid Anthropic request with 1–10 saved PubMed abstracts, citation metadata and the question. Notes and previous search terms are excluded. This mode disables search tools and blocks samples, retracted records and missing abstracts. Automatic search remains available. Do not submit sensitive or identifying information.
+**Ask these papers** uses a single paid request to the selected provider with 1–10 saved PubMed abstracts, citation metadata and the question. Notes and previous search terms are excluded. This mode disables search tools and blocks samples, retracted records and missing abstracts. Automatic search remains available. Do not submit sensitive or identifying information.
 
 The review panel pairs individual lines with recognized PMID, ClinVar and bracketed FDA label references. Literal quotation checks normalize whitespace. A string match cannot establish accuracy, context or scientific validity. A missing quote may appear outside a retrieved excerpt. FDA label names may be ambiguous. Check the original records.
 
@@ -135,7 +138,7 @@ clinicians. None of that has been done.
 ## Test status
 
 `pytest` runs 39 Python tests and `node --test tests/js/*.mjs` runs
-22 tests of the website's core, all with no network and no API key (HTTP and
+26 tests of the website's core, all with no network and no API key (HTTP and
 the model are replaced by test doubles).
 
 | Component | Unit tests | Tried against the live service (2026-12-09) |

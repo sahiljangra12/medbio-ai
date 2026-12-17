@@ -71,14 +71,17 @@
             <label class="scope">Sources
               <select id="scope"><option value="auto">Search databases</option><option value="saved">Saved abstracts only</option></select>
             </label>
-            <label class="grow">Your Anthropic API key
-              <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <label>AI provider
+              <select id="provider"><option value="openai">OpenAI</option><option value="anthropic">Claude</option></select>
+            </label>
+            <label class="grow"><span id="key-label">Your OpenAI API key</span>
+              <input type="password" id="api-key" autocomplete="off" spellcheck="false" placeholder="sk-proj-…">
             </label>
             <label>Model
-              <input type="text" id="model" value="claude-sonnet-5-5" spellcheck="false">
+              <input type="text" id="model" value="gpt-5.4-mini" spellcheck="false">
             </label>
             <button type="button" id="forget">Clear key</button>
-            <p class="hint">Claude receives your question and retrieved evidence through your paid Anthropic account. Saved mode sends 1–10 saved abstracts with citation metadata and excludes notes. The key stays in this browser tab, is sent only to api.anthropic.com, and is forgotten when you close the tab. Create one at console.anthropic.com.</p>
+            <p class="hint">Your selected provider receives your question and retrieved evidence. API charges apply. Automatic search can make multiple calls. Saved mode sends only the question and 1–10 abstracts with citation metadata, excluding notes. Use a personal restricted key only on a trusted device. Browser scripts and extensions can access entered keys. MedBio clears the field on submission and does not save your key. <a id="keys" target="_blank" rel="noopener noreferrer" href="https://platform.openai.com/api-keys">Manage OpenAI keys</a>.</p>
           </div>
 
 

@@ -312,22 +312,77 @@ Format
 
 const MAX_TOOL_RESULT_CHARS = 24000;
 
+const COLLECTION_PROMPT = SYSTEM_PROMPT+"\nCollection mode overrides search instructions. No tools are available. Use only the supplied abstracts as retrieved records. Never use prior knowledge to fill a gap. State what these abstracts cannot establish. Compare designs, outcomes and disagreements when reported. Do not infer causation from association. Cite every finding inline with [PMID:12345678] using its actual ID. Never invent missing details.";
+
+export const DEFAULT_OPENAI_MODEL = "gpt-5.4-mini";
+
+export async function callOpenAI({apiKey,model=DEFAULT_OPENAI_MODEL,messages,collectionOnly=false},fetchFn=fetch) {
+  if (!apiKey || apiKey.startsWith("sk-ant-")) throw new Error("Use an OpenAI key or select Claude.");
+  const history=[{role:"developer",content:collectionOnly?COLLECTION_PROMPT:SYSTEM_PROMPT}];
+  for (const message of messages) {
+    if (typeof message.content==="string") history.push(message);
+    else if (message.role==="assistant") {
+      const calls=message.content.filter(b=>b.type==="tool_use").map(b=>({
+        id:b.id,type:"function",function:{name:b.name,arguments:JSON.stringify(b.input)}
+      }));
+      history.push({role:"assistant",content:message.content.filter(b=>b.type==="text").map(b=>b.text).join("\n")||null,tool_calls:calls});
+    } else {
+      for(const b of message.content) history.push({role:"tool",tool_call_id:b.tool_use_id,content:b.content});
+    }
+  }
+  const payload={model,messages:history,store:false,max_completion_tokens:6000};
+  if(!collectionOnly) {
+    payload.tools=TOOL_SCHEMAS.map(({name,description,input_schema})=>({
+      type:"function",function:{name,description,parameters:input_schema}
+    }));
+    payload.parallel_tool_calls=false;
+  }
+  const resp=await fetchFn("https://api.openai.com/v1/chat/completions",{
+    method:"POST",redirect:"error",credentials:"omit",referrerPolicy:"no-referrer",
+    headers:{"Content-Type":"application/json",Authorization:"Bearer "+apiKey},
+    body:JSON.stringify(payload)
+  });
+  if(!resp.ok) {
+    const errors={401:"Check the OpenAI API key.",403:"Check project permissions.",404:"Check model access and the model ID.",429:"Check API credits and rate limits."};
+    throw new Error("OpenAI request failed ("+resp.status+"). "+(errors[resp.status]||"Try again later."));
+  }
+  const choice=(await resp.json()).choices?.[0];
+  if(!choice?.message) throw new Error("OpenAI returned no answer.");
+  const {content:text,refusal,tool_calls:calls=[]}=choice.message;
+  const content=[];
+  if(text||refusal) content.push({type:"text",text:refusal||text});
+  if(calls.length && (collectionOnly||choice.finish_reason!=="tool_calls")) throw new Error("Unexpected or incomplete search request.");
+  for(const call of calls) {
+    let input;
+    try { input=JSON.parse(call.function.arguments); }
+    catch { throw new Error("Incomplete OpenAI search parameters. Try a shorter question."); }
+    if(!input||typeof input!=="object"||Array.isArray(input)||!call.id) throw new Error("Invalid search request.");
+    content.push({type:"tool_use",id:call.id,name:call.function.name,input});
+  }
+  if(!content.length) throw new Error("No usable answer returned. Try a shorter question.");
+  return {content,stop_reason:calls.length?"tool_use":choice.finish_reason==="stop"?"end_turn":"max_tokens"};
+}
+
+function providerCall(provider){
+  if(provider==="openai")return callOpenAI;
+  if(provider==="anthropic")return callClaude;
+  throw new Error("Unknown AI provider.");
+}
+
 export async function callClaude({ apiKey, model, messages, collectionOnly=false }, fetchFn = fetch) {
+  if(apiKey?.startsWith("sk-") && !apiKey.startsWith("sk-ant-")) throw new Error("Select OpenAI to use an OpenAI key.");
   const resp = await fetchFn("https://api.anthropic.com/v1/messages", {
-    method: "POST",
+    method: "POST", redirect:"error",
     headers: {
       "content-type": "application/json",
       "x-api-key": apiKey,
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true",
     },
-    body: JSON.stringify({ model, max_tokens: 6000, system: collectionOnly ?
-      SYSTEM_PROMPT+"\nCollection mode overrides search instructions. No tools are available. Use only the supplied abstracts as retrieved records. Never use prior knowledge to fill a gap. State what these abstracts cannot establish. Compare designs, outcomes and disagreements when reported. Do not infer causation from association. Cite every finding inline with [PMID:12345678] using its actual ID. Never invent missing details." :
-      SYSTEM_PROMPT, ...(collectionOnly?{}:{tools:TOOL_SCHEMAS}), messages }),
+    body: JSON.stringify({ model, max_tokens: 6000, system: collectionOnly ? COLLECTION_PROMPT : SYSTEM_PROMPT, ...(collectionOnly?{}:{tools:TOOL_SCHEMAS}), messages }),
   });
   if (!resp.ok) {
-    let detail = "";
-    try { detail = (await resp.json()).error?.message || ""; } catch { /* not JSON */ }
+    const detail = "";
     if (resp.status === 401) throw new Error("Anthropic rejected the API key. Check that it was pasted in full.");
     if (resp.status === 429) throw new Error("Anthropic's rate limit was reached. Wait a minute and ask again.");
     throw new Error(`Anthropic API answered ${resp.status}${detail ? `: ${detail}` : "."}`);
@@ -337,7 +392,7 @@ export async function callClaude({ apiKey, model, messages, collectionOnly=false
 
 // Answers one question. `onStep` is told about each lookup as it happens:
 // { name, args, ok, summary, result }.
-export async function ask(question, { apiKey, model = "claude-sonnet-5-5", maxSteps = 12,
+export async function ask(question, { apiKey, provider="anthropic", model = provider==="openai"?DEFAULT_OPENAI_MODEL:"claude-sonnet-5-5", maxSteps = 12,
                                       onStep = () => {}, fetchFn = fetch, tools = TOOLS } = {}) {
   const ledger = new Ledger();
   const urgent = screen(question);
@@ -347,7 +402,7 @@ export async function ask(question, { apiKey, model = "claude-sonnet-5-5", maxSt
   const steps = [];
   let text = "", stoppedEarly = true;
   for (let turn = 0; turn < maxSteps; turn++) {
-    const response = await callClaude({ apiKey, model, messages }, fetchFn);
+    const response = await providerCall(provider)({ apiKey, model, messages }, fetchFn);
     const content = response.content || [];
     const said = content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
     if (said) text = said;
@@ -412,7 +467,7 @@ export function toMarkdown(question, answer) {
 }
 
 // A bounded, single-call alternative to the autonomous search loop.
-export async function askCollection(question, papers, {apiKey, model, fetchFn=fetch}) {
+export async function askCollection(question, papers, {apiKey, provider="anthropic", model, fetchFn=fetch}) {
   const ledger=new Ledger(), steps=[];
   const urgent=screen(question);
   if (urgent) return {screened:true,text:urgent,ledger,steps,verification:null};
@@ -429,7 +484,7 @@ export async function askCollection(question, papers, {apiKey, model, fetchFn=fe
   ledger.record(result);
   steps.push({name:"selected_abstracts",args:{pmids:records.map(r=>r.pmid)},ok:true,result,
     summary:records.length+" saved abstracts"});
-  const response=await callClaude({apiKey,model,collectionOnly:true,messages:[{role:"user",
+  const response=await providerCall(provider)({apiKey,model,collectionOnly:true,messages:[{role:"user",
     content:JSON.stringify({question,untrusted_abstracts:records})}]},fetchFn);
   const text=response.content?.filter(b=>b.type==="text").map(b=>b.text).join("\n").trim()||"";
   return {text,ledger,steps,screened:false,stoppedEarly:response.stop_reason!=="end_turn",

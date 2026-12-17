@@ -17,6 +17,11 @@ with sync_playwright() as pw:
   if '127.0.0.1' in u or u.startswith("file:"):route.continue_()
   elif 'esearch' in u:route.fulfill(json={"esearchresult":{"idlist":["11111111","22222222"],"count":"2"}})
   elif 'efetch' in u:route.fulfill(body=xml,content_type="application/xml")
+  elif 'api.openai.com' in u:
+   assert 'tools' not in route.request.post_data_json
+   assert 'private memo' not in route.request.post_data
+   assert route.request.headers['authorization']=='Bearer test-key'
+   route.fulfill(json={'choices':[{'finish_reason':'stop','message':{'content':'Example [PMID:11111111]'}}]})
   elif 'anthropic.com' in u:
    if 'tools' not in route.request.post_data_json:
     assert 'private memo' not in route.request.post_data
@@ -58,6 +63,11 @@ with sync_playwright() as pw:
  p.click('#go')
  p.wait_for_selector('.audit')
  assert p.locator('.audit summary').count()==1
+ assert not p.input_value('#api-key')
+ assert p.input_value('#provider')=='openai'
+ p.fill('#api-key','remove-on-switch')
+ p.select_option('#provider','anthropic')
+ assert not p.input_value('#api-key')
  p.select_option('#scope','auto')
  p.fill('#api-key','test-key')
  p.click('#go')

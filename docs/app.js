@@ -1,6 +1,6 @@
 import { inspect, sections, ris, reviewNotes } from "./review.js";
 import {
-  searchPubmed, searchClinvar, getDrugLabel, ask, askCollection, toMarkdown, screen, Ledger,
+  DEFAULT_OPENAI_MODEL, searchPubmed, searchClinvar, getDrugLabel, ask, askCollection, toMarkdown, screen, Ledger,
   SOURCE_URL, sourceLabel,
 } from "./medbio.js";
 
@@ -118,6 +118,21 @@ $("ask-saved").onclick=()=>{
 $("close-shelf").onclick=()=>$("collection").close();
 $("ris").onclick=()=>downloadFile("MedBio.ris",ris(selected()));
 $("notes").onclick=()=>downloadFile("MedBio-review.txt",reviewNotes(selected()));
+const providerDefaults={openai:DEFAULT_OPENAI_MODEL,anthropic:"claude-sonnet-5-5"};
+function configureProvider(){
+  const provider=$("provider").value;
+  const open=provider==="openai";
+  const name=open?"OpenAI":"Anthropic";
+  $("api-key").value="";
+  $("api-key").placeholder=open?"sk-proj-…":"sk-ant-…";
+  $("key-label").textContent="Your "+name+" API key";
+  $("model").value=providerDefaults[provider];
+  $("keys").href=open?"https://platform.openai.com/api-keys":"https://console.anthropic.com/";
+  $("keys").textContent="Manage "+name+" keys";
+}
+$("provider").onchange=configureProvider;
+configureProvider();
+window.addEventListener("pagehide",()=>{$("api-key").value=""});
 $("forget").onclick=()=>{$("api-key").value="";setStatus("Key cleared.")};
 
 function auditView(answer) {
@@ -476,7 +491,7 @@ form.addEventListener("submit", async (event) => {
   const mode = currentMode();
   if (!text) { setStatus("Type something to look up first.", true); question.focus(); return; }
   if (mode === "ai" && !$("api-key").value.trim()) {
-    setStatus("Paste your Anthropic API key to get a written answer. The other three tabs need no key.", true);
+    setStatus("Enter your selected provider’s API key to get a written answer. The other three tabs need no key.", true);
     $("api-key").focus();
     return;
   }
@@ -492,10 +507,13 @@ form.addEventListener("submit", async (event) => {
   try {
     const ledger = new Ledger();
     if (mode === "ai") {
+      const provider=$("provider").value;
       const settings = {
-        fetchFn, apiKey: $("api-key").value.trim(), model: $("model").value.trim() || "claude-sonnet-5-5",
+        provider,
+        fetchFn, apiKey: $("api-key").value.trim(), model: $("model").value.trim() || providerDefaults[provider],
         onStep: (step, running) => { setStatus(`${step.name.replace(/_/g, " ")}: ${step.summary}`); showLedger(running); },
       };
+      $("api-key").value="";
       const fromShelf=$("scope").value==="saved";
       const answer=fromShelf ? await askCollection(text,selected(),settings) : await ask(text,settings);
       showLedger(answer.ledger);

@@ -1,3 +1,4 @@
+import {askHosted} from "./gateway.js";
 import { inspect, sections, ris, reviewNotes } from "./review.js";
 import {
   DEFAULT_OPENAI_MODEL, searchPubmed, searchClinvar, getDrugLabel, ask, askCollection, toMarkdown, screen, Ledger,
@@ -121,6 +122,12 @@ $("notes").onclick=()=>downloadFile("MedBio-review.txt",reviewNotes(selected()))
 const providerDefaults={openai:DEFAULT_OPENAI_MODEL,anthropic:"claude-sonnet-5-5"};
 function configureProvider(){
   const provider=$("provider").value;
+  const hosted=provider==="hosted";
+  document.querySelectorAll("[data-personal]").forEach(node=>node.hidden=hosted);
+  $("host-info").hidden=!hosted;
+  $("scope").options[0].textContent=hosted?"Search PubMed":"Search databases";
+  $("api-key").value="";
+  if(hosted){$("model").value="";return;}
   const open=provider==="openai";
   const name=open?"OpenAI":"Anthropic";
   $("api-key").value="";
@@ -241,7 +248,7 @@ for (const example of EXAMPLES) {
     $("scope").value="auto";
     question.value = example.text;
     $("study-type").value = example.study || "";
-    if (example.mode === "ai" && !$("api-key").value) { $("api-key").focus(); return; }
+    if (example.mode === "ai" && $("provider").value!=="hosted" && !$("api-key").value) { $("api-key").focus(); return; }
     question.focus();
   });
   $("examples").append(button);
@@ -490,7 +497,7 @@ form.addEventListener("submit", async (event) => {
   const text = question.value.trim();
   const mode = currentMode();
   if (!text) { setStatus("Type something to look up first.", true); question.focus(); return; }
-  if (mode === "ai" && !$("api-key").value.trim()) {
+  if (mode === "ai" && $("provider").value!=="hosted" && !$("api-key").value.trim()) {
     setStatus("Enter your selected provider’s API key to get a written answer. The other three tabs need no key.", true);
     $("api-key").focus();
     return;
@@ -515,10 +522,10 @@ form.addEventListener("submit", async (event) => {
       };
       $("api-key").value="";
       const fromShelf=$("scope").value==="saved";
-      const answer=fromShelf ? await askCollection(text,selected(),settings) : await ask(text,settings);
+      const answer=provider==="hosted" ? await askHosted(text,fromShelf?selected():null,settings) : fromShelf ? await askCollection(text,selected(),settings) : await ask(text,settings);
       showLedger(answer.ledger);
       renderAnswer(text, answer); updateShelf();
-      setStatus(answer.screened ? "" : fromShelf ? "Reviewed your saved abstracts only." : `Done after ${answer.steps.length} lookup${answer.steps.length === 1 ? "" : "s"}.`);
+      setStatus(answer.screened ? "" : fromShelf ? "Reviewed your saved abstracts only." : provider==="hosted" ? "Reviewed PubMed abstracts with OpenAI." : `Done after ${answer.steps.length} lookup${answer.steps.length === 1 ? "" : "s"}.`);
     } else {
       const urgent = screen(text);
       if (urgent) { renderAnswer(text, { screened: true, text: urgent }); setStatus(""); return; }

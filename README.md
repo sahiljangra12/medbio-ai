@@ -13,14 +13,25 @@ retrieved** before showing you the report.
 
 **https://sahiljangra12.github.io/medbio-ai/**
 
-The website (in `docs/`) runs entirely in the browser. Three tabs need no
-account or key: search papers in PubMed, look up a genetic variant in ClinVar,
-and read sections of an FDA drug label. The fourth tab writes a cited AI answer
-using the visitor’s own OpenAI key (default model gpt-5.4-mini) or Anthropic key.
-Keys go directly to the selected provider and are cleared from the form on submission.
-Never embed a shared key in GitHub Pages. Browser extensions or compromised scripts
-could read entered credentials. Use a backend for organization-managed access.
-Automatic searches can use multiple billable calls. The Python package still uses Anthropic.
+The static website in `docs/` provides direct PubMed, ClinVar and openFDA
+lookups without an account. The Cited AI answer tab defaults to a shared
+Netlify Function at https://medbio-sahil-lab.netlify.app/api/review.
+OpenAI receives the question and up to six eligible PubMed abstracts for a
+new search or 1–10 selected abstracts for a collection. The browser excludes
+personal notes and prior queries. Never submit sensitive information.
+
+The backend is managed separately in the medbio-sahil-lab Netlify project.
+Netlify AI Gateway bills the site team's credits. The requested quotas are
+25 shared attempts per UTC day and three per minute per IP. The server
+must enforce these limits. The browser never retries on a paid personal
+key. Local development should use the mocked tests since the production
+function accepts the GitHub Pages origin only.
+
+Visitors may explicitly select their own OpenAI or Anthropic key instead.
+Keys go directly to the selected provider and the field clears on submission.
+Never embed a shared key in GitHub Pages. Browser extensions or compromised
+scripts could read entered credentials. Personal-key automatic searches can use
+multiple billable calls. The Python package still uses Anthropic.
 
 The website covers PubMed, ClinVar and FDA labels. The Python package below
 adds ClinicalTrials.gov, ChEMBL and gnomAD, which do not accept requests made
@@ -138,7 +149,7 @@ clinicians. None of that has been done.
 ## Test status
 
 `pytest` runs 39 Python tests and `node --test tests/js/*.mjs` runs
-26 tests of the website's core, all with no network and no API key (HTTP and
+31 tests of the website's core, all with no network and no API key (HTTP and
 the model are replaced by test doubles).
 
 | Component | Unit tests | Tried against the live service (2026-12-09) |

@@ -17,6 +17,11 @@ with sync_playwright() as pw:
   if '127.0.0.1' in u or u.startswith("file:"):route.continue_()
   elif 'esearch' in u:route.fulfill(json={"esearchresult":{"idlist":["11111111","22222222"],"count":"2"}})
   elif 'efetch' in u:route.fulfill(body=xml,content_type="application/xml")
+  elif 'medbio-sahil-lab.netlify.app' in u:
+   assert 'authorization' not in route.request.headers
+   assert 'private memo' not in route.request.post_data
+   assert len(route.request.post_data_json["records"])==1
+   route.fulfill(json={'text':'Example [PMID:11111111]','model':'mock'})
   elif 'api.openai.com' in u:
    assert 'tools' not in route.request.post_data_json
    assert 'private memo' not in route.request.post_data
@@ -59,6 +64,17 @@ with sync_playwright() as pw:
  p.click('#ask-saved')
  assert p.input_value('#scope')=='saved'
  p.fill('#question','compare methods')
+ assert p.input_value('#provider')=='hosted'
+ assert not p.locator('#api-key').is_visible()
+ p.click('#go')
+ p.wait_for_selector('.audit')
+ assert p.locator('.audit summary').count()==1
+ p.select_option('#scope','auto')
+ p.click('#go')
+ p.wait_for_selector('.audit')
+ assert 'Reviewed PubMed' in p.inner_text('#status')
+ p.select_option('#scope','saved')
+ p.select_option('#provider','openai')
  p.fill('#api-key','test-key')
  p.click('#go')
  p.wait_for_selector('.audit')

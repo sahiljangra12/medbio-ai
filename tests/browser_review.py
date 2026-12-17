@@ -36,6 +36,10 @@ with sync_playwright() as pw:
  p.locator('.open-shelf').first.click()
  assert p.locator('#compare article').count()==2
  p.locator('#compare textarea').first.fill('check study limitations')
+ p.click("#matrix")
+ assert p.locator("#table-wrap tr").count()==7
+ assert "check study limitations" in p.locator("#table-wrap").inner_text()
+ p.click("#cards")
  p.click('#close-shelf')
  p.locator('.open-shelf').first.click()
  assert p.locator('#compare textarea').first.input_value()=='check study limitations'

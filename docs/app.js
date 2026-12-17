@@ -38,7 +38,7 @@ function downloadFile(name,text) {
 }
 function updateShelf() {
   document.querySelectorAll(".open-shelf").forEach(b=>{
-    b.textContent=shelf.size ? "Compare saved ("+shelf.size+")" : "Collection (0)";
+    b.textContent=shelf.size ? "Compare · "+shelf.size : "Collection · 0";
   });
   $("shelf-info").textContent=shelf.size ?
     selected().slice(-3).map(r=>r.title).join(" · ") :
@@ -58,7 +58,30 @@ function saveButton(rec) {
   b.dataset.save=rec.pmid;
   return b;
 }
+function setLayout(table) {
+  $("compare").hidden=table;
+  $("table-wrap").hidden=!table;
+  $("matrix").setAttribute("aria-pressed",table);
+  $("cards").setAttribute("aria-pressed",!table);
+  if (!table) return;
+  const fields=[
+    ["Study",r=>r.title],["Source",r=>r.demo?"Sample only":r.journal+" · "+r.year+" · PMID "+r.pmid],
+    ["Study type",r=>r.publication_types.join(", ")],
+    ["Methods",r=>sections(r).methods.replace(/^[^:]*: */,"")],["Results",r=>sections(r).findings.replace(/^[^:]*: */,"")],
+    ["Conclusion",r=>sections(r).conclusion.replace(/^[^:]*: */,"")],["My notes",r=>r.notes||"—"]
+  ];
+  const gridTable=el("table",{},el("caption",{text:"Excerpts from structured abstracts. Missing sections may still appear in the full text."}));
+  for (const [i,[field,get]] of fields.entries()) {
+    gridTable.append(el("tr",{},el("th",{scope:"row",text:field}),selected().map(r=>
+      el(i?"td":"th",{scope:i?null:"col",text:(!i&&r.retracted?"RETRACTED · ":"")+(get(r)||"Not listed")}))));
+  }
+  $("table-wrap").replaceChildren(gridTable);
+}
+$("matrix").onclick=()=>setLayout(true);
+$("cards").onclick=()=>setLayout(false);
 function compare() {
+  $("layout").hidden=!shelf.size;
+  setLayout(false);
   const demo=selected().some(r=>r.demo);
   $("shelf-message").textContent=!shelf.size ? "Save a paper from search results to begin." :
     "Compare excerpts from structured abstracts. Expand a paper for the full abstract. Notes last until reload."+
@@ -115,23 +138,59 @@ function auditView(answer) {
   return box;
 }
 
-// Draw the decorative helix locally. No third-party scripts or fonts on the key-entry page.
-for(let j=0;j<17;j++) {
-  const path=document.createElementNS("http://www.w3.org/2000/svg","path");
-  let d="";
-  for(let x=0;x<=550;x+=2) {
-    const y=110+(82-j*2)*Math.sin(x/67+j*.17)*Math.sin(Math.PI*x/550)**.55;
-    d+=(x?"L":"M")+x+","+y.toFixed(2);
+// Decorative illustration, rendered once at the display resolution.
+function illustrate() {
+  const c=$("ribbon"), ctx=c.getContext("2d");
+  const scale=Math.min(2,window.devicePixelRatio||1)*1.35;
+  c.width=840*scale;c.height=520*scale;ctx.scale(scale,scale);
+  let seed=97;
+  const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+  function glow(x,y,r,rgb,a){
+    const g=ctx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,"rgba("+rgb+","+a+")");g.addColorStop(1,"rgba("+rgb+",0)");
+    ctx.fillStyle=g;ctx.fillRect(x-r,y-r,2*r,2*r);
   }
-  path.setAttribute("d",d);path.setAttribute("fill","none");
-  path.setAttribute("stroke",j<9?"#127563":"#379095");
-  path.setAttribute("stroke-opacity",".65");
-  $("ribbon").append(path);
+  const green="88,246,202", blue="84,167,253";
+  ctx.globalCompositeOperation="lighter";
+  glow(470,248,300,green,.12);glow(717,177,255,blue,.12);
+  for(let i=0;i<580;i++){
+    const x=rand()*840,y=rand()*520;
+    glow(x,y,rand()**6*6+1,rand()<.5?green:blue,rand()*.47);
+  }
+  ctx.translate(458,226);ctx.rotate(-.49);
+  const dots=[];
+  function point(t,p,r){
+    const a=t*.013+1+p;
+    const z=r*Math.sin(a);
+    const d=1+z*.00086;
+    return [t*d,r*Math.cos(a)*d+24*Math.sin(t*.009),z];
+  }
+  for(let t=-545;t<550;t+=13){
+    const a=point(t,0,99),b=point(t,Math.PI,99);
+    for(let j=0;j<=50;j++){
+      const u=j/50;
+      dots.push([a[0]*(1-u)+b[0]*u,a[1]*(1-u)+b[1]*u,a[2]*(1-u)+b[2]*u,u<.5?green:blue,1.1,.56]);
+    }
+  }
+  for(let i=0;i<28500;i++){
+    const t=rand()*1090-545,k=i%2;
+    const p=Math.PI*k+(rand()+rand()-1)*.35;
+    const [x,y,z]=point(t,p,100+(rand()+rand()-1)*(i%5?24:70));
+    dots.push([x,y,z,k?blue:green,.32+rand()**3*1.62,.2+rand()*.66]);
+  }
+  dots.sort((a,b)=>a[2]-b[2]);
+  for(const [x,y,z,rgb,r,a] of dots){
+    const depth=Math.max(.09,.58+z*.004);
+    ctx.fillStyle='rgba('+rgb+','+a*depth+')';
+    ctx.beginPath();ctx.arc(x,y,r*(.75+depth*.58),0,2*Math.PI);ctx.fill();
+    if(r>1.73 && z>0)glow(x,y,8,rgb,.18);
+  }
 }
+illustrate();
 
 const MODES = {
   papers: { label: "Topic or PubMed query", button: "Search PubMed", busy: "Searching PubMed…",
-            placeholder: "semaglutide chronic kidney disease" },
+            placeholder: "Search a topic, keyword or PubMed query…" },
   variant: { label: "Variant or gene", button: "Look up in ClinVar", busy: "Asking ClinVar…",
              placeholder: "NM_007294.4(BRCA1):c.68_69del, or rs80357914, or BRCA1[gene]" },
   label: { label: "Drug name", button: "Get FDA label", busy: "Fetching the label…",
@@ -158,9 +217,9 @@ function applyMode() {
 }
 form.addEventListener("change", (event) => { if (event.target.name === "mode") applyMode(); });
 
-$("examples").append("Try");
+$("examples").append("Examples");
 for (const example of EXAMPLES) {
-  const button = el("button", { type: "button", text: ({papers:"Randomized trials",variant:"ClinVar example",label:"FDA label example",ai:"AI question"})[example.mode] });
+  const button = el("button", { type: "button", text: ({papers:"Kidney disease",variant:"BRCA1",label:"Warfarin",ai:"GLP-1 evidence"})[example.mode] });
   button.addEventListener("click", () => {
     form.elements.mode.value = example.mode;
     applyMode();
@@ -277,7 +336,10 @@ $("demo").onclick=()=>{
   ].map(([title,type,m,f],i)=>({title,publication_types:[type],pmid:"demo"+i,demo:true,
     journal:"Illustrative record",year:"Sample",abstract:"METHODS: "+m+"\nRESULTS: "+f}));
   show(el("h2",{text:"Sample review"}),el("p",{class:"notice",text:"These two fictional records are for practice. Save both and open your collection to compare them."}),
-    samples.map(paperCard),button("Open collection",()=>{compare();$("collection").showModal()}));
+    button("Compare both samples",()=>{
+      for(const r of samples) if(!shelf.has(r.pmid))shelf.set(r.pmid,r);
+      updateShelf();compare();setLayout(true);$("collection").showModal();
+    }),samples.map(paperCard));
   updateShelf();setStatus("");results.scrollIntoView({block:"start"});
 };
 function renderVariants(out) {
